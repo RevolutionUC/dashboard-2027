@@ -125,7 +125,78 @@ function EmailPreviewTab() {
 }
 
 const MAY_HAVE_SENT_HINT =
-  "Some emails may already have been sent. Check the Resend dashboard before sending again.";
+  "Some emails may already have been sent. Sending the same email to the same recipients again from this tab within 24 hours won't resend batches that already went out; check the Resend dashboard if unsure.";
+
+// sendId of the last unfinished send, reused when the same request is sent again
+const PENDING_SEND_KEY = "emails:pendingSend";
+
+type PendingSend = { sendId: string; fingerprint: string };
+
+function loadPendingSend(): PendingSend | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_SEND_KEY);
+    return raw ? (JSON.parse(raw) as PendingSend) : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePendingSend(pending: PendingSend | null) {
+  try {
+    if (pending) {
+      sessionStorage.setItem(PENDING_SEND_KEY, JSON.stringify(pending));
+    } else {
+      sessionStorage.removeItem(PENDING_SEND_KEY);
+    }
+  } catch(err) {
+    console.error("Error saving pending send:", err);
+  }
+}
+
+function RecipientList({
+  title,
+  note,
+  recipients,
+}: {
+  title: string;
+  note?: string;
+  recipients: FailedRecipient[];
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const copyEmails = async () => {
+    try {
+      await navigator.clipboard.writeText(recipients.map((r) => r.email).join(", "));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <div className="mt-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-medium">
+          {title} ({recipients.length})
+        </p>
+        <Button type="button" variant="outline" size="sm" onClick={copyEmails}>
+          {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+          {copied ? "Copied" : "Copy emails"}
+        </Button>
+      </div>
+      {note && <p className="text-sm">{note}</p>}
+      <ul className="max-h-48 overflow-y-auto rounded-md border border-destructive/20 bg-background/50 p-2 text-sm">
+        {recipients.map((r, i) => (
+          <li key={`${r.email}-${i}`} className="break-all py-0.5">
+            <span className="font-medium">{r.email}</span>
+            <span className="text-muted-foreground"> — {r.error}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 function SendEmailsTab() {
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
@@ -134,22 +205,26 @@ function SendEmailsTab() {
   const [specificEmails, setSpecificEmails] = useState<string>("");
   const [isSending, setIsSending] = useState(false);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
+  const [isResume, setIsResume] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{
     type: "success" | "error";
     text: string;
     failedRecipients?: FailedRecipient[];
+    skippedRecipients?: FailedRecipient[];
   } | null>(null);
-  const [copied, setCopied] = useState(false);
 
-  const copyFailedEmails = async (failed: FailedRecipient[]) => {
-    try {
-      await navigator.clipboard.writeText(failed.map((r) => r.email).join(", "));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(false);
-    }
-  };
+  const buildRequestBody = () => ({
+    templateId: selectedTemplateId,
+    recipientType,
+    status: recipientType === "status" ? selectedStatus : undefined,
+    specificEmails:
+      (recipientType === "specific" || recipientType === "specific-judges")
+        ? specificEmails
+            .split(",")
+            .map((e) => e.trim())
+            .filter(Boolean)
+        : undefined,
+  });
 
   const handleSendEmails = async () => {
     if (!selectedTemplateId) {
@@ -181,6 +256,9 @@ function SendEmailsTab() {
       return;
     }
 
+    setIsResume(
+      loadPendingSend()?.fingerprint === JSON.stringify(buildRequestBody())
+    );
     setShowConfirmDialog(true);
   };
 
@@ -188,24 +266,20 @@ function SendEmailsTab() {
     setShowConfirmDialog(false);
     setIsSending(true);
     setStatusMessage(null);
-    setCopied(false);
+
+    const requestBody = buildRequestBody();
+    const fingerprint = JSON.stringify(requestBody);
+    const pending = loadPendingSend();
+    const sendId =
+      pending?.fingerprint === fingerprint ? pending.sendId : crypto.randomUUID();
+    // Saved before sending so a re-send after a timeout or reload reuses it
+    savePendingSend({ sendId, fingerprint });
 
     try {
       const response = await fetch("/api/emails/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          templateId: selectedTemplateId,
-          recipientType,
-          status: recipientType === "status" ? selectedStatus : undefined,
-          specificEmails:
-            (recipientType === "specific" || recipientType === "specific-judges")
-              ? specificEmails
-                  .split(",")
-                  .map((e) => e.trim())
-                  .filter(Boolean)
-              : undefined,
-        }),
+        body: JSON.stringify({ ...requestBody, sendId }),
       });
 
       // The body may not be JSON, e.g. the host's 504 page when the function
@@ -223,13 +297,20 @@ function SendEmailsTab() {
         });
       } else if (response.ok) {
         const failedRecipients: FailedRecipient[] = data.failedRecipients ?? [];
-        if (data.success === false || failedRecipients.length > 0) {
+        const skippedRecipients: FailedRecipient[] = data.skippedRecipients ?? [];
+        if (
+          data.success === false ||
+          failedRecipients.length > 0 ||
+          skippedRecipients.length > 0
+        ) {
           setStatusMessage({
             type: "error",
             text: data.message || "Some emails failed to send.",
             failedRecipients,
+            skippedRecipients,
           });
         } else {
+          savePendingSend(null);
           setStatusMessage({
             type: "success",
             text: data.message || "Emails sent successfully!",
@@ -398,36 +479,18 @@ function SendEmailsTab() {
           <p>{statusMessage.text}</p>
           {statusMessage.failedRecipients &&
             statusMessage.failedRecipients.length > 0 && (
-              <div className="mt-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-sm font-medium">
-                    Failed recipients ({statusMessage.failedRecipients.length})
-                  </p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      copyFailedEmails(statusMessage.failedRecipients ?? [])
-                    }
-                  >
-                    {copied ? (
-                      <Check className="h-4 w-4" />
-                    ) : (
-                      <Copy className="h-4 w-4" />
-                    )}
-                    {copied ? "Copied" : "Copy emails"}
-                  </Button>
-                </div>
-                <ul className="max-h-48 overflow-y-auto rounded-md border border-destructive/20 bg-background/50 p-2 text-sm">
-                  {statusMessage.failedRecipients.map((r, i) => (
-                    <li key={`${r.email}-${i}`} className="break-all py-0.5">
-                      <span className="font-medium">{r.email}</span>
-                      <span className="text-muted-foreground"> — {r.error}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              <RecipientList
+                title="Failed recipients"
+                recipients={statusMessage.failedRecipients}
+              />
+            )}
+          {statusMessage.skippedRecipients &&
+            statusMessage.skippedRecipients.length > 0 && (
+              <RecipientList
+                title="Skipped recipients"
+                note="These were not sent by this attempt. They most likely got the email from an earlier attempt, but if the recipient list changed since then some may not have. Check the Resend dashboard before re-sending to them."
+                recipients={statusMessage.skippedRecipients}
+              />
             )}
         </div>
       )}
@@ -455,6 +518,14 @@ function SendEmailsTab() {
                 {getRecipientDescription()}
               </span>
               .
+              {isResume && (
+                <>
+                  {" "}
+                  This continues your earlier unfinished send of the same
+                  email, so batches that already went out won&apos;t be sent
+                  again.
+                </>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

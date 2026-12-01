@@ -20,7 +20,13 @@ interface SendEmailRequest {
     recipientType: RecipientType;
     status?: string;
     specificEmails?: string[];
+    sendId?: string;
 }
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const SKIPPED_ERROR =
+    "Skipped: this batch was already sent with different content in the last 24 hours (an earlier attempt), or the recipient list has changed since then";
 
 // Templates that use per-recipient confirmation URLs
 const CONFIRM_ATTENDANCE_ID = "confirm-attendance";
@@ -158,6 +164,7 @@ export async function POST(request: NextRequest) {
             recipientType,
             status,
             specificEmails,
+            sendId: requestedSendId,
         }: SendEmailRequest = await request.json();
 
         // Validate request
@@ -461,12 +468,18 @@ export async function POST(request: NextRequest) {
         }
 
         const fromEmail = getFromAddress();
-        const sendId = randomUUID();
+        // The page reuses sendId on re-sends so Resend won't deliver a batch twice
+        const sendId =
+            typeof requestedSendId === "string" && UUID_PATTERN.test(requestedSendId)
+                ? requestedSendId
+                : randomUUID();
+        const skippedRecipients: { email: string; error: string }[] = [];
         const results: {
             batch: number;
             count: number;
             sentCount: number;
             success: boolean;
+            skipped?: boolean;
             messageIds?: string[];
             error?: string;
         }[] = [];
@@ -545,6 +558,20 @@ export async function POST(request: NextRequest) {
                     success: rejected.length === 0,
                     messageIds: outcome.messageIds,
                 });
+            } else if (outcome.keyReused) {
+                // Keep old confirm tokens: the earlier email's links must still work
+                console.warn(`Batch ${batchNumber} skipped:`, outcome.error);
+                skippedRecipients.push(
+                    ...batch.map((email) => ({ email, error: SKIPPED_ERROR })),
+                );
+                results.push({
+                    batch: batchNumber,
+                    count: batch.length,
+                    sentCount: 0,
+                    success: false,
+                    skipped: true,
+                    error: outcome.error,
+                });
             } else {
                 console.error(`Batch ${batchNumber} failed:`, outcome.error);
                 failedRecipients.push(
@@ -575,23 +602,36 @@ export async function POST(request: NextRequest) {
             recipientCount: requestedCount,
             invalidCount: invalidEmails.length,
             duplicateCount,
+            sendId,
+            skippedCount: skippedRecipients.length,
             sentBy: "authenticated-user",
             stopReason,
             results,
         });
 
         const failedCount = failedRecipients.length;
-        const successCount = requestedCount - failedCount;
+        const skippedCount = skippedRecipients.length;
+        const successCount = requestedCount - failedCount - skippedCount;
         const duplicateNote =
             duplicateCount > 0 ? ` (${duplicateCount} duplicate(s) skipped)` : "";
 
+        const problems: string[] = [];
+        if (failedCount > 0) {
+            problems.push(
+                `${failedCount} failed` +
+                    (invalidEmails.length > 0 ? ` (${invalidEmails.length} invalid address(es))` : ""),
+            );
+        }
+        if (skippedCount > 0) {
+            problems.push(`${skippedCount} skipped as possibly already sent`);
+        }
+
         return NextResponse.json({
-            success: failedCount === 0,
+            success: failedCount === 0 && skippedCount === 0,
             message:
-                failedCount === 0
+                problems.length === 0
                     ? `Sent to ${requestedCount} recipient(s)${duplicateNote}`
-                    : `Sent to ${successCount} of ${requestedCount} recipient(s); ${failedCount} failed` +
-                      (invalidEmails.length > 0 ? ` (${invalidEmails.length} invalid address(es))` : "") +
+                    : `Sent to ${successCount} of ${requestedCount} recipient(s); ${problems.join(", ")}` +
                       duplicateNote +
                       (stopReason ? `. Stopped early: ${stopReason}` : ""),
             results,
@@ -600,6 +640,8 @@ export async function POST(request: NextRequest) {
             successCount,
             failedCount,
             failedRecipients,
+            skippedCount,
+            skippedRecipients,
             stopReason: stopReason ?? null,
         });
     } catch (error) {

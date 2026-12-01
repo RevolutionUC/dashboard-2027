@@ -34,7 +34,13 @@ const STOP_ERRORS = new Set<string>([
 
 export type BatchSendOutcome =
     | { ok: true; messageIds: string[]; rejected: { index: number; message: string }[] }
-    | { ok: false; error: string; stop: boolean };
+    | {
+          ok: false;
+          error: string;
+          stop: boolean;
+          /** The key was already used with a different body; nothing was sent. */
+          keyReused?: boolean;
+      };
 
 export interface BatchSendLimits {
     /** Abort one attempt after this many ms without a response. */
@@ -129,6 +135,10 @@ export async function sendBatchWithRetry(
                 errorMessage = `${error.name}: ${error.message}`;
                 if (STOP_ERRORS.has(error.name)) {
                     return { ok: false, error: errorMessage, stop: true };
+                }
+                // Retrying can't succeed, but later batches may be unsent
+                if (error.name === "invalid_idempotent_request") {
+                    return { ok: false, error: errorMessage, stop: false, keyReused: true };
                 }
                 retryable = RETRYABLE_ERRORS.has(error.name) || (error.statusCode ?? 0) >= 500;
                 headers = responseHeaders;
