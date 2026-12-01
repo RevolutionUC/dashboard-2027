@@ -23,14 +23,17 @@ const RETRYABLE_ERRORS = new Set<string>([
     "concurrent_idempotent_requests",
 ]);
 
-// Account-level errors that would fail every remaining batch the same way.
+// Account- or sender-level errors that would fail every remaining batch the same way.
 const STOP_ERRORS = new Set<string>([
     "daily_quota_exceeded",
     "monthly_quota_exceeded",
     "missing_api_key",
     "invalid_api_key",
     "restricted_api_key",
+    "invalid_from_address",
 ]);
+// Bad API key (401), unverified domain or sandbox restriction (403)
+const STOP_STATUS_CODES = new Set<number>([401, 403]);
 
 export type BatchSendOutcome =
     | { ok: true; messageIds: string[]; rejected: { index: number; message: string }[] }
@@ -80,8 +83,8 @@ function getRetryDelayMs(attempt: number, headers: Record<string, string> | null
  * Send one batch (up to 100 emails) in permissive mode, retrying temporary
  * errors with the same idempotency key. Each attempt is cut off after
  * `attemptTimeoutMs`, and nothing runs past `deadline`. `stop` is true when
- * later batches shouldn't be attempted: an account-level error (quota, API
- * key) or no time left.
+ * later batches shouldn't be attempted: an account- or sender-level error
+ * (quota, API key, from address, domain) or no time left.
  */
 export async function sendBatchWithRetry(
     resend: Resend,
@@ -133,7 +136,10 @@ export async function sendBatchWithRetry(
                 errorMessage = timeoutMessage;
             } else {
                 errorMessage = `${error.name}: ${error.message}`;
-                if (STOP_ERRORS.has(error.name)) {
+                if (
+                    STOP_ERRORS.has(error.name) ||
+                    STOP_STATUS_CODES.has(error.statusCode ?? 0)
+                ) {
                     return { ok: false, error: errorMessage, stop: true };
                 }
                 // Retrying can't succeed, but later batches may be unsent
