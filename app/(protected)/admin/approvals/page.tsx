@@ -87,6 +87,26 @@ export default function AdminApprovalsPage() {
     }
   };
 
+    const handleRoleChange = async (requestId: string, role: string) => {
+    setActionInFlight(requestId);
+    try {
+      const response = await fetch("/api/admin/approvals", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestId, action: "change_role", role }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        throw new Error(result?.error || "Failed to change role");
+      }
+      await fetchRequests(statusFilter);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to change role");
+    } finally {
+      setActionInFlight(null);
+    }
+  };
+
   const formatDate = (dateStr: string) => {
     return new Date(dateStr).toLocaleDateString("en-US", {
       month: "short",
@@ -233,9 +253,26 @@ export default function AdminApprovalsPage() {
                     </div>
                   )}
 
-                  {request.status === "approved" && (
+                                    {request.status === "approved" && (
                     <div className="flex items-center gap-2 shrink-0">
-                      <StatusBadge status={request.role || "lead"} />
+                      <Select
+                        value={request.role || "lead"}
+                        onValueChange={(value) => {
+                          if (window.confirm(`Change ${request.name}'s role to ${value}? They will be signed out and need to sign in again.`)) {
+                            handleRoleChange(request.id, value);
+                          }
+                        }}
+                        disabled={actionInFlight === request.id}
+                      >
+                        <SelectTrigger className="w-28">
+                          <SelectValue placeholder="Role" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="lead">Lead</SelectItem>
+                          <SelectItem value="organizer">Organizer</SelectItem>
+                          <SelectItem value="admin">Admin</SelectItem>
+                        </SelectContent>
+                      </Select>
                       <Button
                         size="sm"
                         variant="destructive"

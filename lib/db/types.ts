@@ -812,6 +812,7 @@ export type Database = {
       disqualify_projects: { Args: { p_updates: Json }; Returns: undefined };
       replace_judge_groups: { Args: { p_groups: Json }; Returns: number };
       custom_access_token_hook: { Args: { event: Json }; Returns: Json };
+      revoke_user_sessions: { Args: { target_user_id: string }; Returns: undefined };
     };
     Enums: {
       access_request_status: "pending" | "approved" | "denied";
