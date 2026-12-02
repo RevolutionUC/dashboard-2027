@@ -486,6 +486,9 @@ export async function POST(request: NextRequest) {
         // Set when Resend returns an account-level error (quota, API key) that
         // would fail every remaining batch; those batches are skipped, not sent.
         let stopReason: string | undefined;
+        // Recipients a re-send could still reach (failed or stopped batches).
+        // Invalid, rejected and skipped recipients would fail the same way again.
+        let retryableCount = 0;
 
         for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
             const batchNumber = Math.floor(i / BATCH_SIZE) + 1;
@@ -500,6 +503,7 @@ export async function POST(request: NextRequest) {
             if (stopReason) {
                 const skipError = `Not sent: stopped after ${stopReason}`;
                 failedRecipients.push(...batch.map((email) => ({ email, error: skipError })));
+                retryableCount += batch.length;
                 results.push({
                     batch: batchNumber,
                     count: batch.length,
@@ -577,6 +581,7 @@ export async function POST(request: NextRequest) {
                 failedRecipients.push(
                     ...batch.map((email) => ({ email, error: outcome.error })),
                 );
+                retryableCount += batch.length;
                 results.push({
                     batch: batchNumber,
                     count: batch.length,
@@ -642,6 +647,7 @@ export async function POST(request: NextRequest) {
             failedRecipients,
             skippedCount,
             skippedRecipients,
+            retryableCount,
             stopReason: stopReason ?? null,
         });
     } catch (error) {
