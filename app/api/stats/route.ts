@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
-import { db, fetchAll } from "@/lib/db";
+import { db, DatabaseError } from "@/lib/db";
 import { requireAuthenticatedSession } from "@/lib/api/session-auth"; 
+import { fetchRegistrationRows } from "@/lib/db/registrations";
 
 export const dynamic = "force-dynamic";
 
 type Item = { label: string; value: number };
-
-const COLUMNS =
-  "status,created_at,school,major,gender,level_of_study,country,shirt_size,hackathons,diet_restrictions,race_ethnicity,resume_url";
+type ParticipantStatus = "REGISTERED" | "CONFIRMED" | "WAITLISTED" | "CHECKED_IN";
 
 const SIZE_ORDER = ["XS", "S", "M", "L", "XL", "2XL", "3XL"];
 const US_NAMES = new Set(["us", "usa", "u.s.", "u.s.a.", "united states", "united states of america"]);
@@ -36,15 +35,6 @@ function sizeRank(label: string): number {
   return index === -1 ? SIZE_ORDER.length : index;
 }
 
-function dietItems(raw: string | null): string[] {
-  const text = raw?.trim() ?? "";
-  if (!text || /^(none|no|n\/a|na|nope)$/i.test(text)) return ["None"];
-  return text
-    .split(/[,;/]+/)
-    .map((part) => part.trim())
-    .filter(Boolean);
-}
-
 function byWeek(dates: string[]): Item[] {
   const times = dates.map((d) => new Date(d).getTime()).filter((t) => Number.isFinite(t));
   if (times.length === 0) return [];
@@ -64,6 +54,16 @@ function byWeek(dates: string[]): Item[] {
   }));
 }
 
+/** Counts people in the participants table who have one of the given statuses. */
+async function countParticipants(statuses: ParticipantStatus[]): Promise<number> {
+  const { count, error } = await db
+    .from("participants")
+    .select("*", { count: "exact", head: true })
+    .in("status", statuses);
+  if (error) throw new DatabaseError(error);
+  return count ?? 0;
+}
+
 export async function GET() {
   // Any signed-in dashboard user (same check the Event Stats route uses)
   const auth = await requireAuthenticatedSession();
@@ -72,67 +72,54 @@ export async function GET() {
   }
 
   try {
-    // READ ONLY: this file only ever calls .select(). Never add insert, update, delete or upsert here.
-    const rows = await fetchAll(() =>
-      db.from("participants").select(COLUMNS).order("user_id"),
-    );
+    const [rows, confirmed, spotsHeld] = await Promise.all([
+      fetchRegistrationRows(),
+      countParticipants(["CONFIRMED", "CHECKED_IN"]),
+      countParticipants(["REGISTERED", "CONFIRMED", "CHECKED_IN"]),
+    ]);
 
     const total = rows.length;
-    const waitlisted = rows.filter((r) => r.status === "WAITLISTED").length;
-    const confirmed = rows.filter((r) => r.status === "CONFIRMED" || r.status === "CHECKED_IN").length;
+    const firstTime = rows.filter((r) => r.num_hacks === "0").length;
+    const domestic = rows.filter((r) =>
+      US_NAMES.has((r.country ?? "").trim().toLowerCase())
+    ).length;
+    const withAllergy = rows.filter((r) => r.food_allergy?.trim()).length;
 
-    let firstTime = 0;
-    let returning = 0;
-    let notGiven = 0;
-    for (const r of rows) {
-      const text = (r.hackathons ?? "").trim();
-      const count = Number.parseInt(text, 10);
-      if (!Number.isNaN(count)) {
-        if (count === 0) firstTime += 1;
-        else returning += 1;
-      } else if (/^(no|none|zero|never)/i.test(text)) {
-        firstTime += 1;
-      } else {
-        notGiven += 1;
-      }
-    }
-
-    const domestic = rows.filter((r) => US_NAMES.has(r.country.trim().toLowerCase())).length;
-
-    // Only counts and groups leave this file. No names, emails or other personal details.
     return NextResponse.json({
       totals: {
         total,
         confirmed,
         universities: new Set(rows.map((r) => r.school.trim().toLowerCase()).filter(Boolean)).size,
       },
-      approved: total - waitlisted,
+      approved: spotsHeld,
       registrationsByWeek: byWeek(rows.map((r) => r.created_at)),
       resumesUploaded: rows.filter((r) => r.resume_url).length,
       accessibility: [],
-      dietary: tally(rows.flatMap((r) => dietItems(r.diet_restrictions)), 7),
-      tshirts: tally(rows.map((r) => r.shirt_size), 20).sort(
+      dietary: [
+        ...tally(rows.flatMap((r) => r.food_preferences ?? []), 9),
+        ...(withAllergy > 0 ? [{ label: "Has a food allergy", value: withAllergy }] : []),
+      ],
+      tshirts: tally(rows.map((r) => r.tshirt_size), 20).sort(
         (a, b) => sizeRank(a.label) - sizeRank(b.label),
       ),
       levelOfStudy: tally(rows.map((r) => r.level_of_study), 7),
       experience: [
         { label: "First-time hackers", value: firstTime },
-        { label: "Returning hackers", value: returning },
-        ...(notGiven > 0 ? [{ label: "Not specified", value: notGiven }] : []),
+        { label: "Returning hackers", value: total - firstTime },
       ],
       origin: [
         { label: "Domestic", value: domestic },
         { label: "International", value: total - domestic },
       ],
-      location: [],
+      location: tally(rows.map((r) => r.country), 10),
       byUniversity: tally(rows.map((r) => r.school), 5),
       byMajor: tally(rows.map((r) => r.major), 5),
-      graduationYears: [],
+      graduationYears: tally(rows.map((r) => r.graduation_year), 9),
       interests: [],
       languages: [],
       teamStatus: [],
       gender: tally(rows.map((r) => r.gender), 6),
-      ethnicity: tally(rows.flatMap((r) => r.race_ethnicity ?? []), 10),
+      ethnicity: tally(rows.map((r) => r.ethnicity), 10),
     });
   } catch (err: unknown) {
     console.error("GET /api/stats failed:", err);
