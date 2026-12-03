@@ -28,7 +28,7 @@ type Stats = {
   ethnicity: Item[];
 };
 
-const CAPACITY = 400;
+const CAPACITY = 300;
 
 const PIE_COLORS = [
   "#6c9be6",
@@ -425,50 +425,27 @@ function ProgressCard({
       <div className="mt-2 h-2 rounded bg-muted">
         <div className="h-2 rounded bg-primary" style={{ width: `${percent}%` }} />
       </div>
-      <p className="mt-1 text-xs text-muted-foreground">{caption}</p>
+      {caption && <p className="mt-1 text-xs text-muted-foreground">{caption}</p>}
       {warning && <p className="mt-1 text-xs text-red-600">{warning}</p>}
     </Panel>
   );
 }
 
 function CapacityCard({ approved }: { approved: number }) {
-  const shown = Math.min(approved, CAPACITY);
-  const percent = Math.round((shown / CAPACITY) * 100);
-
   return (
     <ProgressCard
       title="Capacity"
       leftLabel="Approved"
-      leftValue={String(shown)}
+      leftValue={String(approved)}
       rightLabel="Spots left"
-      rightValue={String(CAPACITY - shown)}
-      percent={percent}
-      caption={`${percent}% of ${CAPACITY} spots filled`}
-      warning={
-        approved > CAPACITY
-          ? `Check: ${approved} approved is above the ${CAPACITY} limit. The bar is capped.`
-          : undefined
-      }
+      rightValue={String(Math.max(0, CAPACITY - approved))}
+      percent={Math.min(100, (approved / CAPACITY) * 100)}
+      caption=""
     />
   );
 }
 
-function ResumeCard({ uploaded, total }: { uploaded: number; total: number }) {
-  const percent = total === 0 ? 0 : Math.round((uploaded / total) * 100);
 
-  return (
-    <ProgressCard
-      title="Resumes"
-      leftLabel="Uploaded"
-      leftValue={`${percent}%`}
-      rightLabel="No resume"
-      rightValue={`${100 - percent}%`}
-      percent={percent}
-      caption={`${uploaded} of ${total} registrants uploaded a resume`}
-      warning={uploaded > total ? "Check: more resumes than registrations." : undefined}
-    />
-  );
-}
 
 function AccessibilityCard({ requests }: { requests: AccessRequest[] }) {
   const [open, setOpen] = useState(false);
@@ -510,12 +487,19 @@ export default function StatsPage() {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isLive, setIsLive] = useState(false);
+  const sourceNote = isLive
+    ? "Source: registration form (live)"
+    : "Source: registration form (placeholder)";
 
   async function refresh() {
     setIsRefreshing(true);
     setError(null);
     try {
-      setStats(FAKE_STATS);
+      const res = await fetch("/api/stats");
+      if (!res.ok) throw new Error("Failed to load stats");
+      setStats((await res.json()) as Stats);
+      setIsLive(true);
       setLastUpdated(new Date());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load stats");
@@ -525,7 +509,7 @@ export default function StatsPage() {
   }
 
   useEffect(() => {
-    setLastUpdated(new Date());
+    refresh();
   }, []);
 
   return (
@@ -534,7 +518,8 @@ export default function StatsPage() {
         <div>
           <h1 className="text-xl font-bold">Registration Statistics</h1>
           <p className="text-xs text-muted-foreground">
-            Placeholder data. Last updated: {lastUpdated ? lastUpdated.toLocaleTimeString() : "-"}
+            {isLive ? "Live data" : "Placeholder data"}. Last updated:{" "}
+            {lastUpdated ? lastUpdated.toLocaleTimeString() : "-"}
           </p>
         </div>
 
@@ -550,25 +535,43 @@ export default function StatsPage() {
       )}
 
       {/* TOP/MOST IMPORTANT STATS */}
-      <Section title="Registrations" note="Source: registration form (placeholder)">
+      <Section title="Registrations" note={sourceNote}>
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-          <div className="space-y-3 lg:col-span-2">
-            <LineChart title="Registrations over time (weekly)" items={stats.registrationsByWeek} />
-            <CapacityCard approved={stats.approved} />
-          </div>
-          <div className="space-y-3">
-            <div className="grid grid-cols-3 gap-3">
-              <StatBox label="Total registrations" value={stats.totals.total} />
-              <StatBox label="Confirmed registrations" value={stats.totals.confirmed} />
-              <StatBox label="Universities represented" value={stats.totals.universities} />
+
+            {/* Weekly registrations */}
+            <div className="lg:col-span-2">
+              <LineChart
+                title="Registrations over time (weekly)"
+                items={stats.registrationsByWeek}
+              />
             </div>
-            <ResumeCard uploaded={stats.resumesUploaded} total={stats.totals.total} />
-            <AccessibilityCard requests={stats.accessibility} />
-          </div>
+
+            {/* Registration overview */}
+            <div className="space-y-3">
+              <div className="grid grid-cols-3 gap-3">
+                <StatBox
+                  label="Total registrations"
+                  value={stats.totals.total}
+                />
+                <StatBox
+                  label="Confirmed registrations"
+                  value={stats.totals.confirmed}
+                />
+                <StatBox
+                  label="Universities represented"
+                  value={stats.totals.universities}
+                />
+              </div>
+
+              <CapacityCard approved={stats.approved} />
+
+              <AccessibilityCard requests={stats.accessibility} />
+            </div>
+
         </div>
       </Section>
 
-      <Section title="Event logistics" note="Source: registration form (placeholder)">
+      <Section title="Event logistics" note="Source: registration form">
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
           <BarList title="Dietary restrictions" items={stats.dietary} />
           <ColumnChart title="T-shirt sizes" items={stats.tshirts} />
@@ -576,7 +579,7 @@ export default function StatsPage() {
       </Section>
 
       {/* BOTTOM/LESS IMPORTANT STATS */}
-      <Section title="Who is coming?" note="Source: registration form (placeholder)">
+      <Section title="Who is coming?" note="Source: registration form">
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3">
           <PieCard title="Level of study" items={stats.levelOfStudy} />
           <PieCard title="First-time vs. returning" items={stats.experience} />
@@ -590,16 +593,7 @@ export default function StatsPage() {
         </div>
       </Section>
 
-      <Section
-        title="Skills, interests and teams"
-        note="Unsure if needed. Delete this section if not."
-      >
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-          <BarList title="Areas of interest" items={stats.interests} />
-          <BarList title="Programming languages" items={stats.languages} />
-          <BarList title="Team status" items={stats.teamStatus} />
-        </div>
-      </Section>
+    
     </main>
   );
 }
