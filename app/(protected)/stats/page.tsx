@@ -8,7 +8,7 @@ type Item = { label: string; value: number };
 type AccessRequest = { need: string; count: number };
 type Stats = {
   totals: { total: number; confirmed: number; universities: number };
-  reviewed: number;
+  registered: number;
   registrationsByWeek: Item[];
   resumesUploaded: number;
   accessibility: AccessRequest[];
@@ -47,7 +47,7 @@ const PIE_COLORS = [
 
 const FAKE_STATS: Stats = {
   totals: { total: 250, confirmed: 95, universities: 18 },
-  reviewed: 120,
+  registered: 120,
   registrationsByWeek: [
     { label: "Week 1", value: 20 },
     { label: "Week 2", value: 45 },
@@ -431,15 +431,15 @@ function ProgressCard({
   );
 }
 
-function CapacityCard({ reviewed }: { reviewed: number }) {
+function CapacityCard({ registered }: { registered: number }) {
   return (
     <ProgressCard
       title="Capacity"
-      leftLabel="Reviewed"
-      leftValue={String(reviewed)}
+      leftLabel="Registered"
+      leftValue={String(registered)}
       rightLabel="Spots left"
-      rightValue={String(Math.max(0, CAPACITY - reviewed))}
-      percent={Math.min(100, (reviewed / CAPACITY) * 100)}
+      rightValue={String(Math.max(0, CAPACITY - registered))}
+      percent={Math.min(100, (registered / CAPACITY) * 100)}
       caption=""
     />
   );
@@ -563,7 +563,7 @@ export default function StatsPage() {
               />
             </div>
 
-            <CapacityCard reviewed={stats.reviewed} />
+            <CapacityCard registered={stats.registered} />
 
             <AccessibilityCard requests={stats.accessibility} />
           </div>
