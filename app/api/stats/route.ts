@@ -91,7 +91,7 @@ export async function GET() {
         confirmed,
         universities: new Set(rows.map((r) => r.school.trim().toLowerCase()).filter(Boolean)).size,
       },
-      approved: spotsHeld,
+      reviewed: spotsHeld,
       registrationsByWeek: byWeek(rows.map((r) => r.created_at)),
       resumesUploaded: rows.filter((r) => r.resume_url).length,
       accessibility: [],

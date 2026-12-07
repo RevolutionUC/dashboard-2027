@@ -8,7 +8,7 @@ type Item = { label: string; value: number };
 type AccessRequest = { need: string; count: number };
 type Stats = {
   totals: { total: number; confirmed: number; universities: number };
-  approved: number;
+  reviewed: number;
   registrationsByWeek: Item[];
   resumesUploaded: number;
   accessibility: AccessRequest[];
@@ -47,7 +47,7 @@ const PIE_COLORS = [
 
 const FAKE_STATS: Stats = {
   totals: { total: 250, confirmed: 95, universities: 18 },
-  approved: 120,
+  reviewed: 120,
   registrationsByWeek: [
     { label: "Week 1", value: 20 },
     { label: "Week 2", value: 45 },
@@ -431,15 +431,15 @@ function ProgressCard({
   );
 }
 
-function CapacityCard({ approved }: { approved: number }) {
+function CapacityCard({ reviewed }: { reviewed: number }) {
   return (
     <ProgressCard
       title="Capacity"
-      leftLabel="Approved"
-      leftValue={String(approved)}
+      leftLabel="Reviewed"
+      leftValue={String(reviewed)}
       rightLabel="Spots left"
-      rightValue={String(Math.max(0, CAPACITY - approved))}
-      percent={Math.min(100, (approved / CAPACITY) * 100)}
+      rightValue={String(Math.max(0, CAPACITY - reviewed))}
+      percent={Math.min(100, (reviewed / CAPACITY) * 100)}
       caption=""
     />
   );
@@ -538,35 +538,35 @@ export default function StatsPage() {
       <Section title="Registrations" note={sourceNote}>
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
 
-            {/* Weekly registrations */}
-            <div className="lg:col-span-2">
-              <LineChart
-                title="Registrations over time (weekly)"
-                items={stats.registrationsByWeek}
+          {/* Weekly registrations */}
+          <div className="lg:col-span-2">
+            <LineChart
+              title="Registrations over time (weekly)"
+              items={stats.registrationsByWeek}
+            />
+          </div>
+
+          {/* Registration overview */}
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-3">
+              <StatBox
+                label="Total registrations"
+                value={stats.totals.total}
+              />
+              <StatBox
+                label="Confirmed registrations"
+                value={stats.totals.confirmed}
+              />
+              <StatBox
+                label="Universities represented"
+                value={stats.totals.universities}
               />
             </div>
 
-            {/* Registration overview */}
-            <div className="space-y-3">
-              <div className="grid grid-cols-3 gap-3">
-                <StatBox
-                  label="Total registrations"
-                  value={stats.totals.total}
-                />
-                <StatBox
-                  label="Confirmed registrations"
-                  value={stats.totals.confirmed}
-                />
-                <StatBox
-                  label="Universities represented"
-                  value={stats.totals.universities}
-                />
-              </div>
+            <CapacityCard reviewed={stats.reviewed} />
 
-              <CapacityCard approved={stats.approved} />
-
-              <AccessibilityCard requests={stats.accessibility} />
-            </div>
+            <AccessibilityCard requests={stats.accessibility} />
+          </div>
 
         </div>
       </Section>
@@ -593,7 +593,7 @@ export default function StatsPage() {
         </div>
       </Section>
 
-    
+
     </main>
   );
 }
