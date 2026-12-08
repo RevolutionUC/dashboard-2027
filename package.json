@@ -11,6 +11,7 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "fraud-check": "tsx scripts/fraud-detection/index.ts",
+    "email:import": "tsx scripts/import-resend-templates.tsx",
     "db:push": "node scripts/db-push.mjs"
   },
   "dependencies": {
