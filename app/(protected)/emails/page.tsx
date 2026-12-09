@@ -303,6 +303,10 @@ function SendEmailsTab() {
           failedRecipients.length > 0 ||
           skippedRecipients.length > 0
         ) {
+          // Nothing left a re-send could deliver, so the next send starts fresh
+          if (data.retryableCount === 0) {
+            savePendingSend(null);
+          }
           setStatusMessage({
             type: "error",
             text: data.message || "Some emails failed to send.",
