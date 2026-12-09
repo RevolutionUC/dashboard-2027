@@ -79,6 +79,126 @@ function getRetryDelayMs(attempt: number, headers: Record<string, string> | null
     return Math.min(delayMs, MAX_RETRY_DELAY_MS);
 }
 
+export interface PublishedTemplate {
+    alias: string;
+    name: string;
+    subject: string | null;
+    variables: { key: string; fallback: string | number | null }[];
+}
+
+export type TemplateListResult =
+    | { ok: true; templates: PublishedTemplate[] }
+    | { ok: false; error: string };
+
+export type TemplateHtmlResult =
+    | { ok: true; html: string }
+    | { ok: false; error: string; notFound?: boolean };
+
+const TEMPLATE_CACHE_TTL_MS = 60_000;
+// Retries of one template API call after a rate limit.
+const MAX_TEMPLATE_RETRIES = 2;
+
+let templateCache: { at: number; templates: PublishedTemplate[] } | null = null;
+
+const MISSING_KEY_ERROR = "missing_api_key: RESEND_API_KEY is not set";
+
+function formatError(error: { name: string; message: string }): string {
+    return `${error.name}: ${error.message}`;
+}
+
+/**
+ * Run one Resend call, retrying it if Resend answers rate_limit_exceeded.
+ * Listing templates makes one call per template, which can exceed the
+ * per-second limit.
+ */
+async function withRateLimitRetry<T extends { error: { name: string } | null; headers: Record<string, string> | null }>(
+    call: () => Promise<T>,
+): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+        const result = await call();
+        if (result.error?.name !== "rate_limit_exceeded" || attempt >= MAX_TEMPLATE_RETRIES) {
+            return result;
+        }
+        await wait(getRetryDelayMs(attempt, result.headers));
+    }
+}
+
+/**
+ * List the templates that are published in Resend and have an alias, with
+ * their variables. Successful results are cached for 60 seconds; errors are
+ * never cached. Returns an error instead of throwing.
+ */
+export async function listPublishedTemplates(): Promise<TemplateListResult> {
+    if (templateCache && Date.now() - templateCache.at < TEMPLATE_CACHE_TTL_MS) {
+        return { ok: true, templates: templateCache.templates };
+    }
+
+    const resend = getResend();
+    if (!resend) return { ok: false, error: MISSING_KEY_ERROR };
+
+    try {
+        const listed: { alias: string; name: string }[] = [];
+        let after: string | undefined;
+        while (true) {
+            const { data, error } = await withRateLimitRetry(() =>
+                resend.templates.list(after ? { limit: 100, after } : { limit: 100 }),
+            );
+            if (error) return { ok: false, error: formatError(error) };
+
+            for (const t of data.data) {
+                if (t.alias && t.published_at) listed.push({ alias: t.alias, name: t.name });
+            }
+            if (!data.has_more || data.data.length === 0) break;
+            after = data.data[data.data.length - 1].id;
+        }
+
+        // One at a time, to stay under the rate limit.
+        const templates: PublishedTemplate[] = [];
+        for (const { alias, name } of listed) {
+            const { data, error } = await withRateLimitRetry(() => resend.templates.get(alias));
+            if (error) return { ok: false, error: `${alias}: ${formatError(error)}` };
+
+            templates.push({
+                alias,
+                name,
+                subject: data.subject,
+                variables: (data.variables ?? []).map((v) => ({
+                    key: v.key,
+                    fallback: v.fallback_value,
+                })),
+            });
+        }
+
+        templateCache = { at: Date.now(), templates };
+        return { ok: true, templates };
+    } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "Unknown error" };
+    }
+}
+
+/** Return a published template's HTML, or an error. Doesn't throw. */
+export async function getTemplateHtml(alias: string): Promise<TemplateHtmlResult> {
+    const resend = getResend();
+    if (!resend) return { ok: false, error: MISSING_KEY_ERROR };
+
+    try {
+        const { data, error } = await withRateLimitRetry(() => resend.templates.get(alias));
+        if (error) {
+            return {
+                ok: false,
+                error: formatError(error),
+                notFound: error.name === "not_found",
+            };
+        }
+        if (!data.published_at) {
+            return { ok: false, error: `Template "${alias}" is not published`, notFound: true };
+        }
+        return { ok: true, html: data.html };
+    } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "Unknown error" };
+    }
+}
+
 /**
  * Send one batch (up to 100 emails) in permissive mode, retrying temporary
  * errors with the same idempotency key. Each attempt is cut off after
