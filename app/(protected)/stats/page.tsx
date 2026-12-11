@@ -1,190 +1,92 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 
 type Item = { label: string; value: number };
 type AccessRequest = { need: string; count: number };
+type LoadState = "loading" | "ready" | "error";
+
 type Stats = {
-  totals: { total: number; confirmed: number; universities: number };
-  registered: number;
+  totals: {
+    total: number;
+    confirmed: number | null;
+    universities: number;
+  };
+  registered: number | null;
   registrationsByWeek: Item[];
-  resumesUploaded: number;
-  accessibility: AccessRequest[];
+  accessibility: AccessRequest[] | null;
   dietary: Item[];
   tshirts: Item[];
   levelOfStudy: Item[];
   experience: Item[];
   origin: Item[];
-  location: Item[];
+  country: Item[];
   byUniversity: Item[];
   byMajor: Item[];
   graduationYears: Item[];
-  interests: Item[];
-  languages: Item[];
-  teamStatus: Item[];
   gender: Item[];
   ethnicity: Item[];
 };
 
+// Number of spots the team plans around. Going over it is allowed and shows as "over capacity".
 const CAPACITY = 300;
 
 const PIE_COLORS = [
-  "#6c9be6",
+  "#3b82f6",
+  "#22c55e",
+  "#f59e0b",
+  "#ef4444",
   "#8b5cf6",
   "#14b8a6",
   "#ec4899",
+  "#64748b",
+  "#0ea5e9",
   "#84cc16",
   "#f97316",
-  "#2b2eed",
-  "#b01e1e",
-  "#f59e0b",
-  "#f48484",
-  "#64748b",
-  "#754e13",
+  "#6366f1",
 ];
 
-const FAKE_STATS: Stats = {
-  totals: { total: 250, confirmed: 95, universities: 18 },
-  registered: 120,
-  registrationsByWeek: [
-    { label: "Week 1", value: 20 },
-    { label: "Week 2", value: 45 },
-    { label: "Week 3", value: 70 },
-    { label: "Week 4", value: 65 },
-    { label: "Week 5", value: 50 },
-  ],
-  resumesUploaded: 170,
-  accessibility: [
-    { need: "Wheelchair-accessible space", count: 2 },
-    { need: "Quiet space / sensory accommodations", count: 3 },
-    { need: "Sign language interpreter", count: 1 },
-    { need: "Mobility assistance", count: 2 },
-    { need: "Other", count: 1 },
-  ],
-  levelOfStudy: [
-    { label: "Freshman", value: 60 },
-    { label: "Sophomore", value: 70 },
-    { label: "Junior", value: 55 },
-    { label: "Senior", value: 40 },
-    { label: "Graduate", value: 18 },
-    { label: "Other", value: 7 },
-  ],
-  graduationYears: [
-    { label: "2026", value: 30 },
-    { label: "2027", value: 70 },
-    { label: "2028", value: 65 },
-    { label: "2029", value: 55 },
-    { label: "2030+", value: 20 },
-    { label: "Already graduated", value: 10 },
-  ],
 
-  experience: [
-    { label: "First-time hackers", value: 140 },
-    { label: "Returning hackers", value: 110 },
-  ],
+const LoadStateContext = createContext<LoadState>("loading");
 
-  origin: [
-    { label: "Domestic", value: 215 },
-    { label: "International", value: 35 },
-  ],
+// ---------- Pieces that show "not available" ----------
+function Missing() {
+  const state = useContext(LoadStateContext);
+  if (state === "loading") return <span className="text-muted-foreground">…</span>;
+  return (
+    <span className="font-bold text-red-600" role="img" aria-label="Could not load">
+      ✕
+    </span>
+  );
+}
 
-  location: [
-    { label: "Ohio", value: 150 },
-    { label: "Other states", value: 65 },
-    { label: "Other countries", value: 35 },
-  ],
+function ChartMissing() {
+  const state = useContext(LoadStateContext);
+  if (state === "loading") return <p className="text-xs text-muted-foreground">Loading…</p>;
+  return (
+    <div className="flex items-center justify-center gap-3 rounded-md border border-red-300 bg-red-50 py-6 text-red-600 dark:border-red-900 dark:bg-red-950/30">
+      <span className="text-4xl font-bold leading-none">✕</span>
+      <span className="text-sm font-medium">Could not load</span>
+    </div>
+  );
+}
 
-  byUniversity: [
-    { label: "University of Cincinnati", value: 110 },
-    { label: "Ohio State", value: 45 },
-    { label: "Miami University", value: 30 },
-    { label: "Xavier", value: 20 },
-    { label: "Other", value: 45 },
-  ],
-
-  byMajor: [
-    { label: "Computer science", value: 130 },
-    { label: "Engineering", value: 50 },
-    { label: "IT / Information systems", value: 35 },
-    { label: "Business", value: 15 },
-    { label: "Other", value: 20 },
-  ],
-
-  interests: [
-    { label: "AI / Machine learning", value: 130 },
-    { label: "Web development", value: 115 },
-    { label: "Mobile development", value: 60 },
-    { label: "Cybersecurity", value: 45 },
-    { label: "Data science", value: 55 },
-    { label: "Hardware", value: 30 },
-    { label: "Game development", value: 40 },
-  ],
-
-  languages: [
-    { label: "Python", value: 190 },
-    { label: "JavaScript / TypeScript", value: 140 },
-    { label: "Java", value: 120 },
-    { label: "C / C++", value: 85 },
-    { label: "Other", value: 40 },
-  ],
-
-  teamStatus: [
-    { label: "Already have a team", value: 80 },
-    { label: "Looking for teammates", value: 110 },
-    { label: "Working solo", value: 60 },
-  ],
-
-  gender: [
-    { label: "Woman", value: 75 },
-    { label: "Man", value: 150 },
-    { label: "Non-binary", value: 10 },
-    { label: "Other", value: 5 },
-    { label: "Prefer not to say", value: 10 },
-  ],
-
-  ethnicity: [
-    { label: "White", value: 45 },
-    { label: "Black or African American", value: 35 },
-    { label: "Hispanic or Latino/a/x", value: 30 },
-    { label: "Asian", value: 75 },
-    { label: "Middle Eastern or North African", value: 20 },
-    { label: "American Indian or Alaska Native", value: 5 },
-    { label: "Native Hawaiian or Other Pacific Islander", value: 3 },
-    { label: "Multiracial", value: 10 },
-    { label: "Self-describe", value: 2 },
-    { label: "Prefer not to say", value: 5 },
-    { label: "Other", value: 5 },
-  ],
-
-  dietary: [
-    { label: "None", value: 170 },
-    { label: "Vegetarian", value: 40 },
-    { label: "Vegan", value: 15 },
-    { label: "Halal", value: 10 },
-    { label: "Kosher", value: 5 },
-    { label: "Gluten-free", value: 12 },
-    { label: "Other", value: 13 },
-  ],
-
-  tshirts: [
-    { label: "XS", value: 10 },
-    { label: "S", value: 35 },
-    { label: "M", value: 80 },
-    { label: "L", value: 70 },
-    { label: "XL", value: 35 },
-    { label: "2XL", value: 15 },
-    { label: "3XL", value: 5 },
-  ],
-};
-
-// ---------- Reusable pieces ----------
 function EmptyNote() {
   return <p className="text-xs text-muted-foreground">No data available.</p>;
 }
 
-function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
+// ---------- Layout pieces ----------
+function Section({
+  title,
+  note,
+  children,
+}: {
+  title: string;
+  note?: string;
+  children: ReactNode;
+}) {
   return (
     <section className="space-y-2">
       <div className="flex flex-wrap items-baseline gap-x-3">
@@ -205,21 +107,24 @@ function Panel({ title, children }: { title?: string; children: ReactNode }) {
   );
 }
 
-function StatBox({ label, value }: { label: string; value: number }) {
+function StatTile({ label, value }: { label: string; value: number | null }) {
   return (
     <Panel>
       <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="text-2xl font-bold leading-tight">{value}</p>
+      <p className="text-2xl font-bold leading-tight">{value === null ? <Missing /> : value}</p>
     </Panel>
   );
 }
 
-function BarList({ title, items }: { title: string; items: Item[] }) {
-  const max = Math.max(1, ...items.map((item) => item.value));
+// ---------- Charts ----------
+function BarList({ title, items }: { title: string; items: Item[] | null }) {
+  const max = Math.max(1, ...(items ?? []).map((item) => item.value));
 
   return (
     <Panel title={title}>
-      {items.length === 0 ? (
+      {items === null ? (
+        <ChartMissing />
+      ) : items.length === 0 ? (
         <EmptyNote />
       ) : (
         <div className="space-y-1.5">
@@ -243,19 +148,21 @@ function BarList({ title, items }: { title: string; items: Item[] }) {
   );
 }
 
-function ColumnChart({ title, items }: { title: string; items: Item[] }) {
-  const max = Math.max(1, ...items.map((item) => item.value));
+function ColumnChart({ title, items }: { title: string; items: Item[] | null }) {
+  const max = Math.max(1, ...(items ?? []).map((item) => item.value));
 
   return (
     <Panel title={title}>
-      {items.length === 0 ? (
+      {items === null ? (
+        <ChartMissing />
+      ) : items.length === 0 ? (
         <EmptyNote />
       ) : (
         <div className="flex gap-2">
           {items.map((item) => (
             <div key={item.label} className="flex flex-1 flex-col items-center gap-1">
               <span className="text-xs font-medium">{item.value}</span>
-              <div className="flex h-24 w-full items-end">
+              <div className="flex h-60 w-full items-end">
                 <div
                   className="w-full rounded-t bg-primary"
                   style={{ height: `${(item.value / max) * 100}%` }}
@@ -272,12 +179,13 @@ function ColumnChart({ title, items }: { title: string; items: Item[] }) {
   );
 }
 
-function PieCard({ title, items }: { title: string; items: Item[] }) {
-  const total = items.reduce((sum, item) => sum + item.value, 0);
+function PieCard({ title, items }: { title: string; items: Item[] | null }) {
+  const shown = (items ?? []).filter((item) => item.value > 0);
+  const total = shown.reduce((sum, item) => sum + item.value, 0);
 
   let start = 0;
-  const stops = items.map((item, index) => {
-    const share = total === 0 ? 0 : (item.value / total) * 100;
+  const stops = shown.map((item, index) => {
+    const share = (item.value / total) * 100;
     const stop = `${PIE_COLORS[index % PIE_COLORS.length]} ${start}% ${start + share}%`;
     start += share;
     return stop;
@@ -285,7 +193,9 @@ function PieCard({ title, items }: { title: string; items: Item[] }) {
 
   return (
     <Panel title={title}>
-      {total === 0 ? (
+      {items === null ? (
+        <ChartMissing />
+      ) : total === 0 ? (
         <EmptyNote />
       ) : (
         <div className="flex flex-col items-center gap-3 sm:flex-row">
@@ -296,14 +206,12 @@ function PieCard({ title, items }: { title: string; items: Item[] }) {
             aria-label={title}
           />
           <ul className="w-full space-y-0.5 text-xs">
-            {items.map((item, index) => (
+            {shown.map((item, index) => (
               <li key={item.label} className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5">
                   <span
                     className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
-                    style={{
-                      backgroundColor: PIE_COLORS[index % PIE_COLORS.length],
-                    }}
+                    style={{ backgroundColor: PIE_COLORS[index % PIE_COLORS.length] }}
                   />
                   {item.label}
                 </span>
@@ -319,17 +227,18 @@ function PieCard({ title, items }: { title: string; items: Item[] }) {
   );
 }
 
-function LineChart({ title, items }: { title: string; items: Item[] }) {
+function LineChart({ title, items }: { title: string; items: Item[] | null }) {
   const width = 640;
-  const height = 240;
-  const padX = 40;
-  const padTop = 24;
-  const padBottom = 36;
+  const height = 170;
+  const padX = 32;
+  const padTop = 20;
+  const padBottom = 28;
 
-  const max = Math.max(1, ...items.map((item) => item.value));
-  const stepX = items.length > 1 ? (width - padX * 2) / (items.length - 1) : 0;
+  const list = items ?? [];
+  const max = Math.max(1, ...list.map((item) => item.value));
+  const stepX = list.length > 1 ? (width - padX * 2) / (list.length - 1) : 0;
 
-  const points = items.map((item, index) => ({
+  const points = list.map((item, index) => ({
     ...item,
     x: padX + index * stepX,
     y: padTop + (1 - item.value / max) * (height - padTop - padBottom),
@@ -337,7 +246,9 @@ function LineChart({ title, items }: { title: string; items: Item[] }) {
 
   return (
     <Panel title={title}>
-      {items.length === 0 ? (
+      {items === null ? (
+        <ChartMissing />
+      ) : items.length === 0 ? (
         <EmptyNote />
       ) : (
         <svg
@@ -365,13 +276,7 @@ function LineChart({ title, items }: { title: string; items: Item[] }) {
           {points.map((p) => (
             <g key={p.label}>
               <circle cx={p.x} cy={p.y} r={4} fill="currentColor" />
-              <text
-                x={p.x}
-                y={p.y - 8}
-                textAnchor="middle"
-                fontSize={12}
-                className="fill-foreground"
-              >
+              <text x={p.x} y={p.y - 8} textAnchor="middle" fontSize={12} className="fill-foreground">
                 {p.value}
               </text>
               <text
@@ -391,6 +296,7 @@ function LineChart({ title, items }: { title: string; items: Item[] }) {
   );
 }
 
+// ---------- Capacity and resume cards ----------
 function ProgressCard({
   title,
   leftLabel,
@@ -399,56 +305,88 @@ function ProgressCard({
   rightValue,
   percent,
   caption,
-  warning,
+  barClass = "bg-primary",
 }: {
   title: string;
   leftLabel: string;
-  leftValue: string;
+  leftValue: string | null;
   rightLabel: string;
-  rightValue: string;
+  rightValue: string | null;
   percent: number;
   caption: string;
-  warning?: string;
+  barClass?: string;
 }) {
   return (
     <Panel title={title}>
       <div className="flex items-end justify-between">
         <div>
           <p className="text-xs text-muted-foreground">{leftLabel}</p>
-          <p className="text-2xl font-bold leading-tight">{leftValue}</p>
+          <p className="text-2xl font-bold leading-tight">{leftValue ?? <Missing />}</p>
         </div>
         <div className="text-right">
           <p className="text-xs text-muted-foreground">{rightLabel}</p>
-          <p className="text-2xl font-bold leading-tight">{rightValue}</p>
+          <p className="text-2xl font-bold leading-tight">{rightValue ?? <Missing />}</p>
         </div>
       </div>
       <div className="mt-2 h-2 rounded bg-muted">
-        <div className="h-2 rounded bg-primary" style={{ width: `${percent}%` }} />
+        <div
+          className={`h-2 rounded ${barClass}`}
+          style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
+        />
       </div>
-      {caption && <p className="mt-1 text-xs text-muted-foreground">{caption}</p>}
-      {warning && <p className="mt-1 text-xs text-red-600">{warning}</p>}
+      <p className="mt-1 text-xs text-muted-foreground">{caption}</p>
     </Panel>
   );
 }
 
-function CapacityCard({ registered }: { registered: number }) {
+function CapacityCard({ registered }: { registered: number | null }) {
+  if (registered === null) {
+    return (
+      <ProgressCard
+        title="Capacity"
+        leftLabel="Registered"
+        leftValue={null}
+        rightLabel="Spots left"
+        rightValue={null}
+        percent={0}
+        caption="Count unavailable"
+      />
+    );
+  }
+
+  const percent = Math.round((registered / CAPACITY) * 100);
+  const over = registered - CAPACITY;
+  const isOver = over > 0;
+
   return (
     <ProgressCard
       title="Capacity"
       leftLabel="Registered"
       leftValue={String(registered)}
-      rightLabel="Spots left"
-      rightValue={String(Math.max(0, CAPACITY - registered))}
-      percent={Math.min(100, (registered / CAPACITY) * 100)}
-      caption=""
+      rightLabel={isOver ? "Over capacity by" : "Spots left"}
+      rightValue={String(isOver ? over : CAPACITY - registered)}
+      percent={percent}
+      barClass={isOver ? "bg-amber-500" : "bg-primary"}
+      caption={`${percent}% of ${CAPACITY} spots${isOver ? " (over capacity)" : " filled"}`}
     />
   );
 }
 
 
-
-function AccessibilityCard({ requests }: { requests: AccessRequest[] }) {
+function AccessibilityCard({ requests }: { requests: AccessRequest[] | null }) {
   const [open, setOpen] = useState(false);
+
+  if (requests === null) {
+    return (
+      <Panel>
+        <p className="text-xs text-muted-foreground">Accessibility requests</p>
+        <p className="text-2xl font-bold leading-tight">
+          <Missing />
+        </p>
+      </Panel>
+    );
+  }
+
   const total = requests.reduce((sum, request) => sum + request.count, 0);
 
   return (
@@ -482,27 +420,34 @@ function AccessibilityCard({ requests }: { requests: AccessRequest[] }) {
 }
 
 // ---------- The page itself ----------
+
 export default function StatsPage() {
-  const [stats, setStats] = useState<Stats>(FAKE_STATS);
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [state, setState] = useState<LoadState>("loading");
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [isLive, setIsLive] = useState(false);
-  const sourceNote = isLive
-    ? "Source: registration form (live)"
-    : "Source: registration form (placeholder)";
 
   async function refresh() {
     setIsRefreshing(true);
     setError(null);
+
     try {
-      const res = await fetch("/api/stats");
-      if (!res.ok) throw new Error("Failed to load stats");
+      const res = await fetch("/api/stats", { cache: "no-store" });
+
+      if (!res.ok) {
+        throw new Error(`Request failed (${res.status})`);
+      }
+
       setStats((await res.json()) as Stats);
-      setIsLive(true);
+      setState("ready");
       setLastUpdated(new Date());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load stats");
+      setStats(null);
+      setState("error");
+      setError(
+        err instanceof Error ? err.message : "Failed to load statistics",
+      );
     } finally {
       setIsRefreshing(false);
     }
@@ -512,88 +457,141 @@ export default function StatsPage() {
     refresh();
   }, []);
 
+  const sourceNote =
+    state === "ready"
+      ? "Source: registration form (live)"
+      : state === "error"
+        ? "Source: registration form (could not load)"
+        : "Source: registration form (loading)";
+
+  const partial =
+    stats !== null &&
+    (stats.registered === null || stats.totals.confirmed === null);
+
   return (
-    <main className="space-y-6 p-4 sm:p-6">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-xl font-bold">Registration Statistics</h1>
-          <p className="text-xs text-muted-foreground">
-            {isLive ? "Live data" : "Placeholder data"}. Last updated:{" "}
-            {lastUpdated ? lastUpdated.toLocaleTimeString() : "-"}
-          </p>
-        </div>
-
-        <Button variant="outline" size="sm" onClick={refresh} disabled={isRefreshing}>
-          {isRefreshing ? "Refreshing..." : "Refresh"}
-        </Button>
-      </div>
-
-      {error && (
-        <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-          Could not load stats: {error}
-        </div>
-      )}
-
-      {/* TOP/MOST IMPORTANT STATS */}
-      <Section title="Registrations" note={sourceNote}>
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-
-          {/* Weekly registrations */}
-          <div className="lg:col-span-2">
-            <LineChart
-              title="Registrations over time (weekly)"
-              items={stats.registrationsByWeek}
-            />
+    <LoadStateContext.Provider value={state}>
+      <main className="mx-auto w-full max-w-[1600px] space-y-6 px-4 py-6 sm:px-6 lg:px-8 xl:px-10">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <h1 className="text-3xl font-bold tracking-tight">
+              RevolutionUC 2027 Statistics
+            </h1>
+            
+            <p className="mt-1 text-xs text-muted-foreground">
+              {lastUpdated
+                ? `Last updated: ${lastUpdated.toLocaleString()}`
+                : "Statistics have not loaded yet"}
+            </p>
           </div>
 
-          {/* Registration overview */}
+          <Button onClick={refresh} disabled={isRefreshing}>
+            {isRefreshing ? "Refreshing..." : "Refresh"}
+          </Button>
+        </div>
+
+        {/* Error message */}
+        {error && (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-400"
+          >
+            <strong>Unable to load statistics:</strong> {error}
+          </div>
+        )}
+
+        {partial && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-400">
+            Some participant statistics could not be loaded. Missing values
+            are marked with a red X.
+          </div>
+        )}
+
+        {/* Registrations */}
+        <Section title="Registrations" note={sourceNote}>
           <div className="space-y-3">
-            <div className="grid grid-cols-3 gap-3">
-              <StatBox
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+              <StatTile
                 label="Total registrations"
-                value={stats.totals.total}
+                value={stats?.totals.total ?? null}
               />
-              <StatBox
+              <StatTile
                 label="Confirmed registrations"
-                value={stats.totals.confirmed}
+                value={stats?.totals.confirmed ?? null}
               />
-              <StatBox
+              <StatTile
                 label="Universities represented"
-                value={stats.totals.universities}
+                value={stats?.totals.universities ?? null}
               />
             </div>
 
-            <CapacityCard registered={stats.registered} />
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+              <CapacityCard registered={stats?.registered ?? null} />
+              <AccessibilityCard requests={stats?.accessibility ?? null} />
+            </div>
 
-            <AccessibilityCard requests={stats.accessibility} />
+            <LineChart
+              title="Registrations over time (weekly)"
+              items={stats?.registrationsByWeek ?? null}
+            />
           </div>
+        </Section>
 
-        </div>
-      </Section>
+        {/* Event logistics */}
+        <Section title="Event logistics" note={sourceNote}>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <BarList
+              title="Dietary restrictions"
+              items={stats?.dietary ?? null}
+            />
+            <ColumnChart
+              title="T-shirt sizes"
+              items={stats?.tshirts ?? null}
+            />
+          </div>
+        </Section>
 
-      <Section title="Event logistics" note="Source: registration form">
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          <BarList title="Dietary restrictions" items={stats.dietary} />
-          <ColumnChart title="T-shirt sizes" items={stats.tshirts} />
-        </div>
-      </Section>
-
-      {/* BOTTOM/LESS IMPORTANT STATS */}
-      <Section title="Who is coming?" note="Source: registration form">
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3">
-          <PieCard title="Level of study" items={stats.levelOfStudy} />
-          <PieCard title="First-time vs. returning" items={stats.experience} />
-          <PieCard title="Domestic vs. international" items={stats.origin} />
-          <PieCard title="By location" items={stats.location} />
-          <PieCard title="By university" items={stats.byUniversity} />
-          <PieCard title="By major" items={stats.byMajor} />
-          <PieCard title="Expected graduation year" items={stats.graduationYears} />
-          <PieCard title="Gender" items={stats.gender} />
-          <PieCard title="Ethnicity" items={stats.ethnicity} />
-        </div>
-      </Section>
-
-
-    </main>
+        {/* Demographics */}
+        <Section title="Who is coming?" note={sourceNote}>
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3">
+            <PieCard
+              title="Level of study"
+              items={stats?.levelOfStudy ?? null}
+            />
+            <PieCard
+              title="First-time vs. returning"
+              items={stats?.experience ?? null}
+            />
+            <PieCard
+              title="Domestic vs. international"
+              items={stats?.origin ?? null}
+            />
+            <PieCard
+              title="By country"
+              items={stats?.country ?? null}
+            />
+            <PieCard
+              title="By university"
+              items={stats?.byUniversity ?? null}
+            />
+            <PieCard
+              title="By major"
+              items={stats?.byMajor ?? null}
+            />
+            <PieCard
+              title="Expected graduation year"
+              items={stats?.graduationYears ?? null}
+            />
+            <PieCard
+              title="Gender"
+              items={stats?.gender ?? null}
+            />
+            <PieCard
+              title="Ethnicity"
+              items={stats?.ethnicity ?? null}
+            />
+          </div>
+        </Section>
+      </main>
+    </LoadStateContext.Provider>
   );
 }

@@ -5,7 +5,7 @@ import type { Database } from "./types";
 
 // Columns the stats page needs from the registration form's table. Add to this list if a new stat needs one.
 const COLUMNS =
-  "created_at,school,major,gender,ethnicity,level_of_study,country,tshirt_size,num_hacks,food_preferences,food_allergy,graduation_year,resume_url";
+  "created_at,school,major,gender,ethnicity,level_of_study,country,tshirt_size,num_hacks,food_preferences,food_allergy,graduation_year";
 
 let client: SupabaseClient<Database> | null = null;
 
