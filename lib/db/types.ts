@@ -172,6 +172,41 @@ export type Database = {
         };
         Relationships: [];
       };
+       registrations_2027: {
+        Row: {
+          id: string;
+          created_at: string;
+          first_name: string;
+          last_name: string;
+          age: number;
+          gender: string;
+          ethnicity: string;
+          phone: string;
+          email: string;
+          school: string;
+          level_of_study: string;
+          other_level_of_study: string | null;
+          major: string;
+          other_major: string | null;
+          country: string;
+          graduation_year: string;
+          tshirt_size: string;
+          food_preferences: string[];
+          food_allergy: string | null;
+          resume_url: string;
+          num_hacks: string;
+          linkedin: string;
+          github: string;
+          add_notes: string | null;
+          mlh_coc: boolean;
+          mlh_sharing: boolean;
+          mlh_emails: boolean;
+        };
+        // Read-only on purpose: the dashboard never writes to this table
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       participants: {
         Row: {
           user_id: string;
